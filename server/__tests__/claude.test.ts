@@ -27,6 +27,7 @@ import {
   MCP_BETA,
   replyText,
   renderWorking,
+  responseShape,
   workingSteps,
   HOW_TO_SEARCH,
   LOOK_NOW,
@@ -566,6 +567,36 @@ describe('Claude’s working, kept with its reply', () => {
     expect(record.text).toContain('Related: consciousness; functionalism');
     expect(record.text.indexOf('Before replying')).toBeLessThan(record.text.indexOf('Claude: I found it.'));
     expect(renderWorking([])).toEqual([]);
+  });
+
+  it('describes a response for the log by its blocks, keeping no text', () => {
+    const shape = responseShape({
+      id: 'msg_1',
+      model: 'claude-sonnet-5-5',
+      stop_reason: 'tool_use',
+      content: [
+        { type: 'thinking', thinking: 'private', signature: 's' },
+        { type: 'mcp_tool_use', id: 'a', name: 'lookup_term', server_name: 'noesis', input: { term: 'will' } },
+        { type: 'mcp_tool_result', tool_use_id: 'a', is_error: false, content: [{ type: 'text', text: 'will' }] },
+        { type: 'mcp_tool_use', id: 'b', name: 'guide', server_name: 'noesis', input: {} },
+        { type: 'text', text: 'Hello.' },
+      ],
+    });
+    expect(shape).toEqual({
+      id: 'msg_1',
+      model: 'claude-sonnet-5-5',
+      stop_reason: 'tool_use',
+      blocks: [
+        { type: 'thinking', chars: 7 },
+        { type: 'mcp_tool_use', id: 'a', name: 'lookup_term', server_name: 'noesis' },
+        { type: 'mcp_tool_result', tool_use_id: 'a', is_error: false, chars: 4 },
+        // A call with no result after it is what shows.
+        { type: 'mcp_tool_use', id: 'b', name: 'guide', server_name: 'noesis' },
+        { type: 'text', chars: 6 },
+      ],
+    });
+    expect(JSON.stringify(shape)).not.toMatch(/private|Hello|"will"/);
+    expect(responseShape({ content: [] })).toEqual({ stop_reason: null, blocks: [] });
   });
 
   it('tells every library press to look now, and every press what the record of its calls is', () => {

@@ -560,6 +560,61 @@ export function workingSteps(
   return [...steps.values()];
 }
 
+/** One block of a response, as `responseShape` describes it. */
+export interface BlockShape {
+  type: string;
+  /** A tool call's or result's id, which pairs the two. */
+  id?: string;
+  tool_use_id?: string;
+  name?: string;
+  server_name?: string;
+  is_error?: boolean;
+  /** How long its text is, never the text: a text, thinking or result block. */
+  chars?: number;
+}
+
+/**
+ * **What a response was made of, for the log where a press posts nothing**,
+ * since 2026-12-03: the message's id, its model and stop reason, and each
+ * block's type, tool, server and id — **never its text**, which is the
+ * conversation or Claude's reply to it, only how long that was. Written for
+ * three presses that day in *Philosophy*, each stopping on `tool_use` with
+ * noesis's calls unanswered and noesis never asked: the log said which calls
+ * were made, and not what else the response held or where it ended. The ids
+ * pair each `mcp_tool_use` with its `mcp_tool_result`, so a call with none
+ * shows; the message id is what Anthropic can look the request up by.
+ */
+export function responseShape(response: {
+  id?: string;
+  model?: string;
+  stop_reason?: string | null;
+  content: readonly unknown[];
+}): { id?: string; model?: string; stop_reason: string | null; blocks: BlockShape[] } {
+  const blocks = (response.content as ReadonlyArray<Record<string, unknown>>).map((block) => {
+    const shape: BlockShape = { type: String(block.type) };
+    for (const key of ['id', 'tool_use_id', 'name', 'server_name'] as const) {
+      if (typeof block[key] === 'string') shape[key] = block[key] as string;
+    }
+    if (typeof block.is_error === 'boolean') shape.is_error = block.is_error;
+    const text =
+      typeof block.text === 'string'
+        ? block.text
+        : typeof block.thinking === 'string'
+          ? block.thinking
+          : 'content' in block
+            ? resultText(block.content)
+            : undefined;
+    if (text !== undefined) shape.chars = text.length;
+    return shape;
+  });
+  return {
+    ...(response.id ? { id: response.id } : {}),
+    ...(response.model ? { model: response.model } : {}),
+    stop_reason: response.stop_reason ?? null,
+    blocks,
+  };
+}
+
 /**
  * A reply's library calls as the *Record* carries them, above the reply:
  * each call, then what came back, indented beneath it.
@@ -1696,10 +1751,15 @@ export class ClaudeResponder {
     } finally {
       clearTimeout(timer);
       // A press that posted nothing keeps its calls nowhere else, so the
-      // log has them: a failure leaves a trace too.
-      const steps = library && response ? workingSteps(response.content, library) : [];
-      if (outcome !== 'posted' && outcome !== 'proposed' && steps.length) {
-        this.options.log?.warn({ channel: channelId, outcome, steps }, 'claude press posted nothing after library calls');
+      // log has them: a failure leaves a trace too. And, since 2026-12-03,
+      // whatever answered at all says what it was made of (`responseShape`),
+      // library or not — an empty reply is otherwise a mystery.
+      if (outcome !== 'posted' && outcome !== 'proposed' && response) {
+        const steps = library ? workingSteps(response.content, library) : [];
+        this.options.log?.warn(
+          { channel: channelId, outcome, steps, response: responseShape(response) },
+          'claude press posted nothing'
+        );
       }
       channels.claudeAnswered(channelId);
       if (!answered) this.recordUsage(channelId, userId, grade, ask, response, outcome, library !== undefined);
